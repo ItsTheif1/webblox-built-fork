@@ -12,29 +12,32 @@ them straight from Roblox's CDN.
 
 ## GitHub Pages
 
-The repository includes a GitHub Actions workflow that downloads the engine,
-creates the static Pages build, and deploys it to `https://<user>.github.io/<repo>/`.
-The root page redirects to `/blox/`.
+The GitHub Actions workflow builds and deploys the static site to
+`https://<user>.github.io/<repo>/`. The root page redirects to `/blox/`.
 
-**Pages only hosts the static files; it cannot host the Wisp WebSocket relay.**
-The game will not connect until `WISP_URL` points to a running Wisp server. This
-repository currently has no `WISP_URL` Actions variable configured, so the page
-will show a setup message instead of trying an invalid WebSocket path.
+**Pages only hosts static files; it cannot host the Wisp WebSocket relay.**
+Gameplay needs a separate Wisp server. A Render Blueprint is included to make
+a relay from this repository:
 
-1. Deploy this app's `server.ts` on a host that supports persistent WebSocket
-   connections. Install dependencies, run `bun run fetch:webblox`, set
-   `HOST=0.0.0.0`, and start with `bun start` (or its equivalent). Use HTTPS
-   and make sure the `/wisp/` WebSocket path is reachable publicly.
-2. In GitHub, open **Settings → Secrets and variables → Actions → Variables**
-   and add `WISP_URL` with the relay URL, e.g. `wss://your-host.example/wisp/`.
-   Use a Wisp-compatible relay, not an ordinary WebSocket echo server.
+1. In Render, choose **New → Blueprint**, connect this repository, and deploy
+   the `webblox-wisp-relay` service defined in `render.yaml`. The service runs
+   `server.ts`, which restricts the relay to Roblox domains on port 443.
+2. Copy the service's public hostname. In GitHub, open **Settings → Secrets
+   and variables → Actions → Variables** and add `WISP_URL` as
+   `wss://<render-hostname>/wisp/` (use the exact hostname Render assigned).
 3. In **Settings → Pages**, set **Source** to **GitHub Actions**, then rerun
-   **Deploy to GitHub Pages**. The build will embed the configured relay URL.
+   **Deploy to GitHub Pages**. The build will embed the relay URL.
 
-The relay must allow Roblox domains on port 443. The bundled `server.ts`
-configures that allowlist. Do not expose an unrestricted proxy. The page also
-uses a service worker to add the cross-origin isolation headers needed for
-`SharedArrayBuffer`.
+Render's free service may sleep when idle, so the first connection can take a
+while; an always-on service avoids that delay. Do not expose an unrestricted
+proxy. The app now displays a setup error rather than trying a nonexistent
+`/wisp/` route when no relay is configured.
+
+GitHub Pages also uses a service worker to add the cross-origin isolation
+headers required for `SharedArrayBuffer`. A truly standalone one-file HTML
+cannot replace this setup: the client requires a service worker, a large Wasm
+engine, and a WebSocket relay. The repository root HTML is only a redirect to
+the app.
 
 ## Quick start
 
@@ -43,7 +46,7 @@ Needs [Bun](https://bun.sh) and Node 18+ (for the fetch script).
 ```sh
 bun install
 bun run fetch:webblox   # downloads the engine into vendor/webblox/engine/
-bun start               # http://127.0.0.1:8080/blox/
+bun start               # http://127.0.0.1:8080/blox/ (includes its own Wisp relay)
 ```
 
 `PORT` and `HOST` change where it listens. The page must be served over HTTPS
@@ -84,8 +87,8 @@ flowchart LR
 | `webblox/sw.js` | Cross-origin relay and GitHub Pages cross-origin isolation headers. |
 | `scripts/build-pages.mjs` | Builds the static GitHub Pages directory. |
 | `.github/workflows/pages.yml` | Downloads the engine and deploys GitHub Pages. |
-| `server/blox.ts` | Bun static handler for local self-hosting. |
-| `server.ts` | Standalone Bun server and `/wisp/` relay. |
+| `server.ts` | Standalone Bun server and restricted `/wisp/` relay. |
+| `Dockerfile`, `render.yaml` | Deploy the relay server on Render. |
 | `scripts/fetch-webblox.mjs` | Downloads the engine from `setup.rbxcdn.com`. |
 
 ## Engine
