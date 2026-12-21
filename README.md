@@ -10,6 +10,21 @@ them straight from Roblox's CDN.
 > Prefer having your agent build it from scratch? See
 > [x8rr/webblox](https://github.com/x8rr/webblox).
 
+## GitHub Pages
+
+The repository includes a GitHub Actions workflow that downloads the engine,
+creates the static Pages build, and deploys it to `https://<user>.github.io/<repo>/blox/`.
+
+1. In GitHub, open **Settings → Pages** and set **Source** to **GitHub Actions**.
+2. Open **Settings → Secrets and variables → Actions → Variables** and add `WISP_URL`
+   with the `wss://` URL of a Wisp relay that is allowed to reach Roblox on port 443.
+3. Push to `main` or run **Deploy to GitHub Pages** from the Actions tab.
+
+GitHub Pages cannot provide a Wisp WebSocket server. The static page uses the
+configured relay for Roblox traffic and also adds COOP/COEP headers through a
+service worker so the engine can use `SharedArrayBuffer`. Without `WISP_URL`,
+the page still builds but network connections may fail.
+
 ## Quick start
 
 Needs [Bun](https://bun.sh) and Node 18+ (for the fetch script).
@@ -41,8 +56,7 @@ flowchart LR
 
 - `/blox/` is served **cross-origin isolated** (COOP `same-origin` + COEP
   `require-corp`): the engine runs on pthreads over a shared
-  `WebAssembly.Memory`. It must be a top-level page in its own tab or window,
-  never an iframe inside a page without COEP.
+  `WebAssembly.Memory`. It needs a top-level page in its own tab or window.
 - Every HTTP request the engine makes to Roblox (from the page or its
   workers) is caught by `sw.js` and handed to the page. `host.js` sends it
   over Wisp with [epoxy](https://github.com/MercuryWorkshop/epoxy-transport),
@@ -50,14 +64,6 @@ flowchart LR
   session. Cookies live in a jar in `localStorage`.
 - Game traffic is WebTransport straight to `*.qdmux.roblox.com`, not through
   Wisp.
-- Join quirks handled in `host.js`: `gamejoin` is called with
-  `rbx-user-agent: Roblox/Darwin` and the `*.qdmux.roblox.com` name is derived
-  from the join response when Roblox leaves `gameFqdn` out; other requests get
-  a native client user agent; `?gameInstanceId=` turns `/v1/join-game` into
-  `/v1/join-game-instance`.
-- The engine's feature flags are pinned next to it
-  (`engine/PinnedFlags.json`, written by the fetch script) so a later Roblox
-  flag push cannot break an older engine.
 
 ## Files
 
@@ -65,105 +71,23 @@ flowchart LR
 |---|---|
 | `webblox/index.html`, `host.css` | Host page. Every DOM id in it is looked up by `WasmPlayer.js`; keep them. |
 | `webblox/host.js` | Relay (sw → epoxy → Wisp), cookie jar, session, launcher, engine boot. |
-| `webblox/sw.js` | Service worker scoped to `/blox/` that hands cross-origin requests to the page. |
-| `server/blox.ts` | `createBloxHandler(paths)`: serves `/blox/*` with the isolation headers, sends the gzip copy of `WebClient.wasm`, falls back to Roblox's CDN for engine files missing on disk. |
-| `server.ts` | Standalone server: `/blox/` plus a Wisp server at `/wisp/` limited to Roblox hosts on port 443. |
-| `scripts/fetch-webblox.mjs` | Downloads the engine from `setup.rbxcdn.com` (resumable, size-checked). |
-| `integrations/scramjet/` | Optional: a Scramjet 2 frame plugin that turns Play on roblox.com into `/blox/`. |
+| `webblox/sw.js` | Cross-origin relay and GitHub Pages cross-origin isolation headers. |
+| `scripts/build-pages.mjs` | Builds the static GitHub Pages directory. |
+| `.github/workflows/pages.yml` | Downloads the engine and deploys GitHub Pages. |
+| `server/blox.ts` | Bun static handler for local self-hosting. |
+| `server.ts` | Standalone Bun server and `/wisp/` relay. |
+| `scripts/fetch-webblox.mjs` | Downloads the engine from `setup.rbxcdn.com`. |
 
 ## Engine
 
 ```sh
 bun run fetch:webblox                            # current production version
 bun run fetch:webblox version-f807b21caba84809   # a specific upload
+bun run build:pages                              # build docs/ after fetching and installing
 ```
-
-It resolves the version from
-`clientsettings.roblox.com/v2/client-version/WebClientApp`, downloads
-`WasmPlayer.js`, `WebClient.js`, `WebClient.wasm` (~100 MB),
-`WebClient.metadata.json`, `audio-processor-fast.js` and the ~2900 content
-files the metadata lists, gzips `WebClient.wasm`, and pins the live flags.
-Files already on disk with the right size are skipped, so an interrupted run
-resumes. A new version replaces the old one. Rerun it to update.
-
-## Embedding in your own server
-
-1. Copy `webblox/`, `server/blox.ts` and `scripts/fetch-webblox.mjs`, and add
-   `@mercuryworkshop/epoxy-transport` (3.x) as a dependency.
-2. Mount the handler (Bun):
-
-   ```ts
-   import { BLOX_PREFIX, createBloxHandler } from "./server/blox";
-
-   const handleBlox = createBloxHandler({
-     host: "webblox",
-     engine: "vendor/webblox/engine",
-     epoxy: Bun.resolveSync("@mercuryworkshop/epoxy-transport", import.meta.dir),
-   });
-
-   // in your fetch handler
-   if (pathname.startsWith(BLOX_PREFIX)) return handleBlox(req, pathname);
-   ```
-
-   Not on Bun? The handler is ~130 lines of Request/Response; swap `Bun.file`
-   for your runtime's file API. Whatever serves it must keep the
-   COOP/COEP/CORP headers.
-3. Give the page a Wisp server. It uses `/wisp/` on its own host unless
-   opened with `?wisp=wss://…`, which it then remembers. If you run your own,
-   restrict it to Roblox like `server.ts` does, or it is an open proxy.
-   Roblox rate-limits per IP, and the IP it sees is the Wisp server's.
-4. Open `/blox/?placeId=…` in a new tab or popup, never an iframe.
-
-## Scramjet integration
-
-`integrations/scramjet/plugin.ts` is a Scramjet 2 frame plugin. Inside the
-proxy it catches every way roblox.com launches the desktop app
-(`roblox-player:` / `roblox://` URIs set as a hidden iframe `src`, passed to
-`window.open` or used as a link, and `/games/start?placeId=` by link,
-`window.open` or navigation) and opens `/blox/` on that place instead. "Join"
-on a friend looks up their presence to find the server.
-
-```ts
-import { bloxUrl, createBloxLaunchPlugin } from "./integrations/scramjet/plugin";
-
-// next to your other Scramjet controller plugins
-createBloxLaunchPlugin(plugins.ManagedPlugin, {
-  url: (launch) => bloxUrl("/blox/", launch, "wss://your.host/wisp/"),
-  // optional: open(url) => Window | null, notify(message) => void
-});
-```
-
-When `/blox/` shares an origin with the Scramjet 2 controller, `host.js` reads
-`.ROBLOSECURITY` from the controller's cookie jar (IndexedDB
-`__scramjet_controller` → `state` → `cookies`), so signing in to roblox.com in
-the proxy signs in the player too.
 
 ## Signing in
 
-Joining needs a `.ROBLOSECURITY` session (without one Roblox answers 524 "Not
-authorized"). Two ways:
-
-- **Through a Scramjet 2 proxy on the same origin:** sign in to roblox.com
-  there with "Email me a One Time Code" (password sign-in does not get
-  through the proxy). If you get a CAPTCHA, use audio mode; for 2FA, pick
-  "More options" → "Email". Then press Sign in on `/blox/`.
-- **Paste the cookie:** the sign-in prompt accepts the `.ROBLOSECURITY` value.
-  It stays in that browser's `localStorage` and is only sent to Roblox, over
-  TLS that ends in the browser.
-
-Using a modified client carries a small risk of an account warning from
-Roblox. Proceed with caution.
-
-## Tests
-
-```sh
-bun test
-bun run typecheck
-```
-
-## Credits
-
-- Roblox's `WebClientApp` engine belongs to Roblox and is downloaded from
-  their CDN, not distributed here.
-- [epoxy-transport](https://github.com/MercuryWorkshop/epoxy-transport) and
-  [wisp-js](https://github.com/MercuryWorkshop/wisp-js) by MercuryWorkshop.
+Joining needs a `.ROBLOSECURITY` session. Paste the cookie in the sign-in prompt;
+it stays in that browser's `localStorage` and is only sent to Roblox over TLS.
+Using a modified client carries a small risk of an account warning from Roblox.
