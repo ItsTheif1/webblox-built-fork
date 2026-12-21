@@ -56,8 +56,9 @@ async function download(url, path, expectedSize) {
       const res = await fetch(url, { headers: ROBLOX_HEADERS });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const body = Buffer.from(await res.arrayBuffer());
-      const declared = res.headers.get("content-encoding") ? NaN : Number(res.headers.get("content-length"));
-      const want = expectedSize ?? (Number.isFinite(declared) ? declared : undefined);
+      const declaredHeader = res.headers.get("content-encoding") ? 0 : Number(res.headers.get("content-length"));
+      const declared = Number.isFinite(declaredHeader) && declaredHeader > 0 ? declaredHeader : undefined;
+      const want = expectedSize ?? declared;
       if (want !== undefined && body.length !== want) throw new Error(`size ${body.length}, expected ${want}`);
       await mkdir(dirname(path), { recursive: true });
       await writeFile(`${path}.part`, body);
