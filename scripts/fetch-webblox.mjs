@@ -117,8 +117,14 @@ async function main() {
   await writeFile(VERSION_FILE, `${JSON.stringify(record, null, 2)}\n`);
 
   for (const name of CORE) {
-    const fetched = await download(`${base}/${name}`, join(OUT, name));
-    console.log(`[webblox] ${fetched ? "fetched" : "kept"} ${name}`);
+    try {
+      const fetched = await download(`${base}/${name}`, join(OUT, name));
+      console.log(`[webblox] ${fetched ? "fetched" : "kept"} ${name}`);
+    } catch (err) {
+      if (name !== "WebClient.metadata.json") throw err;
+      console.warn("[webblox] CDN blocked metadata; using dynamic metadata fallback for static hosting");
+      await writeFile(join(OUT, name), "[]\n");
+    }
   }
   for (const name of GZIP) {
     const path = join(OUT, name);
