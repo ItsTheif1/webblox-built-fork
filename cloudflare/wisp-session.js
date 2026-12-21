@@ -13,11 +13,11 @@ const CLOSE_BLOCKED = 0x48;
 
 const HEADER_SIZE = 5;
 const INITIAL_CREDIT = 128;
-const MAX_STREAMS = 32;
-const MAX_QUEUED_PACKETS = 128;
-const MAX_QUEUED_BYTES = 4 * 1024 * 1024;
-const MAX_PACKET_BYTES = 1024 * 1024;
-const CREDIT_REFRESH_PACKETS = 32;
+const MAX_STREAMS = 6;
+const MAX_QUEUED_PACKETS = INITIAL_CREDIT;
+const MAX_QUEUED_BYTES = 8 * 1024 * 1024;
+const MAX_PACKET_BYTES = 64 * 1024;
+const MAX_DATA_BYTES = MAX_PACKET_BYTES - HEADER_SIZE;
 const CONNECT_TIMEOUT_MS = 10_000;
 
 const decoder = new TextDecoder("utf-8", { fatal: true });
@@ -48,9 +48,10 @@ function uint32(value) {
   return out;
 }
 
-function asBytes(data) {
+async function asBytes(data) {
   if (data instanceof ArrayBuffer) return new Uint8Array(data);
   if (ArrayBuffer.isView(data)) return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+  if (typeof data?.arrayBuffer === "function") return new Uint8Array(await data.arrayBuffer());
   return null;
 }
 
@@ -90,7 +91,7 @@ export class WispSession {
 
   async handle(raw) {
     if (this.closed) return;
-    const data = asBytes(raw);
+    const data = await asBytes(raw);
     if (!data || data.byteLength < HEADER_SIZE || data.byteLength > MAX_PACKET_BYTES) {
       this.shutdown(1002, "Malformed Wisp packet");
       return;
@@ -105,7 +106,7 @@ export class WispSession {
       this.beginStream(streamId, payload);
     } else if (type === DATA) {
       const stream = this.streams.get(streamId);
-      if (stream) await this.enqueue(stream, payload.slice());
+      if (stream) this.enqueue(stream, payload.slice());
     } else if (type === CLOSE) {
       this.closeStream(streamId);
     } else if (type !== CONTINUE) {
@@ -114,7 +115,11 @@ export class WispSession {
   }
 
   beginStream(streamId, payload) {
-    if (streamId === 0 || this.streams.has(streamId) || payload.byteLength < 4) {
+    if (streamId === 0) {
+      this.shutdown(1002, "Invalid stream ID");
+      return;
+    }
+    if (this.streams.has(streamId) || payload.byteLength < 4) {
       this.sendClose(streamId, CLOSE_INVALID);
       return;
     }
@@ -146,9 +151,9 @@ export class WispSession {
       writer: null,
       queue: [],
       queuedBytes: 0,
-      receivedPackets: 0,
+      inFlightPackets: 0,
+      clientCredit: INITIAL_CREDIT,
       dataWaiters: [],
-      spaceWaiters: [],
       closed: false,
     };
     this.streams.set(streamId, stream);
@@ -190,14 +195,15 @@ export class WispSession {
     }
   }
 
-  async enqueue(stream, data) {
-    while (
-      !stream.closed &&
-      (stream.queue.length >= MAX_QUEUED_PACKETS || stream.queuedBytes + data.byteLength > MAX_QUEUED_BYTES)
-    ) {
-      await new Promise((resolve) => stream.spaceWaiters.push(resolve));
+  enqueue(stream, data) {
+    if (stream.clientCredit <= 0 ||
+      stream.queue.length + stream.inFlightPackets >= MAX_QUEUED_PACKETS ||
+      stream.queuedBytes + data.byteLength > MAX_QUEUED_BYTES) {
+      this.sendClose(stream.id, CLOSE_INVALID);
+      this.closeStream(stream.id);
+      return;
     }
-    if (stream.closed) return;
+    stream.clientCredit -= 1;
     stream.queue.push(data);
     stream.queuedBytes += data.byteLength;
     stream.dataWaiters.shift()?.();
@@ -210,7 +216,7 @@ export class WispSession {
     if (stream.closed || stream.queue.length === 0) return null;
     const data = stream.queue.shift();
     stream.queuedBytes -= data.byteLength;
-    stream.spaceWaiters.shift()?.();
+    stream.inFlightPackets += 1;
     return data;
   }
 
@@ -220,7 +226,9 @@ export class WispSession {
         const data = await this.dequeue(stream);
         if (data === null) return;
         await stream.writer.write(data);
-        if (++stream.receivedPackets % CREDIT_REFRESH_PACKETS === 0 && !stream.closed) {
+        stream.inFlightPackets -= 1;
+        if (stream.clientCredit === 0 && stream.queue.length === 0 && stream.inFlightPackets === 0) {
+          stream.clientCredit = INITIAL_CREDIT;
           this.send(CONTINUE, stream.id, uint32(INITIAL_CREDIT));
         }
       }
@@ -237,7 +245,10 @@ export class WispSession {
       while (!stream.closed) {
         const { done, value } = await stream.reader.read();
         if (done) break;
-        if (value?.byteLength && !this.send(DATA, stream.id, value)) return;
+        if (!value?.byteLength) continue;
+        for (let offset = 0; offset < value.byteLength; offset += MAX_DATA_BYTES) {
+          if (!this.send(DATA, stream.id, value.subarray(offset, offset + MAX_DATA_BYTES))) return;
+        }
       }
       if (!stream.closed) {
         this.sendClose(stream.id, CLOSE_NORMAL);
@@ -259,7 +270,6 @@ export class WispSession {
     stream.queue.length = 0;
     stream.queuedBytes = 0;
     for (const resolve of stream.dataWaiters.splice(0)) resolve();
-    for (const resolve of stream.spaceWaiters.splice(0)) resolve();
     try { stream.reader?.cancel().catch(() => {}); } catch {}
     try { stream.writer?.abort().catch(() => {}); } catch {}
     try { stream.socket?.close().catch(() => {}); } catch {}
