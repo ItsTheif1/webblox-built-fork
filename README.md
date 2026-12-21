@@ -28,10 +28,13 @@ relay used for Roblox API and CDN traffic.
 
 The Worker only accepts WebSocket requests from
 `https://itstheif1.github.io` and only opens TCP connections to Roblox domains
-on port 443. It caps a Worker session at six simultaneous streams. If you use
-a custom Pages domain, change `PAGES_ORIGIN` in `cloudflare/worker.js` to that
-exact origin, redeploy, and then rerun the Pages workflow. Cloudflare account
-and Workers plan limits still apply to outbound TCP and runtime usage.
+on port 443. It caps a Worker session at 16 simultaneous streams to bound
+memory use. Cloudflare Workers allow up to six outbound connections to be in
+initial connection setup at once; additional connection attempts are queued by
+the runtime, while established sockets continue to run. Cloudflare account and
+Workers plan limits still apply. If you use a custom Pages domain, change
+`PAGES_ORIGIN` in `cloudflare/worker.js` to that exact origin, redeploy, and
+then rerun the Pages workflow.
 
 GitHub Pages also uses a service worker to add the cross-origin isolation
 headers required for `SharedArrayBuffer`. A truly standalone one-file HTML

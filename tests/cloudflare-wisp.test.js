@@ -47,7 +47,7 @@ describe("Cloudflare Wisp relay", () => {
 
     const hello = websocket.sent[0];
     assert.equal(hello[0], 3);
-    assert.equal(new DataView(hello.buffer).getUint32(5, true), 128);
+    assert.equal(new DataView(hello.buffer).getUint32(5, true), 64);
 
     websocket.message(connectFrame(1, "example.com"));
     await session.incoming;
@@ -64,7 +64,7 @@ describe("Cloudflare Wisp relay", () => {
     let args;
     const socket = {
       opened: Promise.resolve(),
-      readable: new ReadableStream({ start(controller) { controller.close(); } }),
+      readable: new ReadableStream(),
       writable: new WritableStream(),
       close: async () => {},
     };
@@ -81,6 +81,32 @@ describe("Cloudflare Wisp relay", () => {
       { hostname: "www.roblox.com", port: 443 },
       { secureTransport: "off", allowHalfOpen: true },
     ]);
+    session.shutdown();
+  });
+
+  test("allows sixteen streams and throttles the next one", async () => {
+    const websocket = new FakeWebSocket();
+    const sockets = [];
+    const session = new WispSession(websocket, () => {
+      const socket = {
+        opened: Promise.resolve(),
+        readable: new ReadableStream(),
+        writable: new WritableStream(),
+        close: async () => {},
+      };
+      sockets.push(socket);
+      return socket;
+    });
+
+    for (let id = 1; id <= 17; id++) websocket.message(connectFrame(id, "www.roblox.com"));
+    await session.incoming;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const refusal = websocket.sent.at(-1);
+    assert.equal(sockets.length, 16);
+    assert.equal(refusal[0], 4);
+    assert.equal(new DataView(refusal.buffer).getUint32(1, true), 17);
+    assert.equal(refusal[5], 0x49);
     session.shutdown();
   });
 });
