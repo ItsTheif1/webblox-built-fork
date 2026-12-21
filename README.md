@@ -10,28 +10,28 @@ them straight from Roblox's CDN.
 > Prefer having your agent build it from scratch? See
 > [x8rr/webblox](https://github.com/x8rr/webblox).
 
-## GitHub Pages
+## GitHub Pages with Cloudflare Workers
 
 The GitHub Actions workflow builds and deploys the static site to
 `https://<user>.github.io/<repo>/`. The root page redirects to `/blox/`.
+Pages hosts the static app; a Cloudflare Worker provides the Wisp WebSocket
+relay used for Roblox API and CDN traffic.
 
-**Pages only hosts static files; it cannot host the Wisp WebSocket relay.**
-Gameplay needs a separate Wisp server. A Render Blueprint is included to make
-a relay from this repository:
+1. From this repository's root, run `npx wrangler login` and then
+   `npx wrangler deploy`. This deploys the Worker configured in `wrangler.toml`.
+   Cloudflare will print a `workers.dev` URL after deployment.
+2. In GitHub, open **Settings → Secrets and variables → Actions → Variables**
+   and add `WISP_URL` with the Worker address in this form:
+   `wss://webblox-wisp-relay.<your-account-subdomain>.workers.dev/wisp/`.
+3. Open **Actions → Deploy to GitHub Pages → Run workflow**. The build embeds
+   `WISP_URL` in the site.
 
-1. In Render, choose **New → Blueprint**, connect this repository, and deploy
-   the `webblox-wisp-relay` service defined in `render.yaml`. The service runs
-   `server.ts`, which restricts the relay to Roblox domains on port 443.
-2. Copy the service's public hostname. In GitHub, open **Settings → Secrets
-   and variables → Actions → Variables** and add `WISP_URL` as
-   `wss://<render-hostname>/wisp/` (use the exact hostname Render assigned).
-3. In **Settings → Pages**, set **Source** to **GitHub Actions**, then rerun
-   **Deploy to GitHub Pages**. The build will embed the relay URL.
-
-Render's free service may sleep when idle, so the first connection can take a
-while; an always-on service avoids that delay. Do not expose an unrestricted
-proxy. The app now displays a setup error rather than trying a nonexistent
-`/wisp/` route when no relay is configured.
+The Worker only accepts WebSocket requests from
+`https://itstheif1.github.io` and only opens TCP connections to Roblox domains
+on port 443. It caps a Worker session at six simultaneous streams. If you use
+a custom Pages domain, change `PAGES_ORIGIN` in `cloudflare/worker.js` to that
+exact origin, redeploy, and then rerun the Pages workflow. Cloudflare account
+and Workers plan limits still apply to outbound TCP and runtime usage.
 
 GitHub Pages also uses a service worker to add the cross-origin isolation
 headers required for `SharedArrayBuffer`. A truly standalone one-file HTML
@@ -88,7 +88,7 @@ flowchart LR
 | `scripts/build-pages.mjs` | Builds the static GitHub Pages directory. |
 | `.github/workflows/pages.yml` | Downloads the engine and deploys GitHub Pages. |
 | `server.ts` | Standalone Bun server and restricted `/wisp/` relay. |
-| `Dockerfile`, `render.yaml` | Deploy the relay server on Render. |
+| `cloudflare/worker.js`, `cloudflare/wisp-session.js`, `wrangler.toml` | Cloudflare Workers Wisp relay. |
 | `scripts/fetch-webblox.mjs` | Downloads the engine from `setup.rbxcdn.com`. |
 
 ## Engine

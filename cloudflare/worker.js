@@ -10,6 +10,9 @@ export default {
     if (url.pathname !== WISP_PATH) {
       return new Response("Not found\n", { status: 404 });
     }
+    if (request.method !== "GET") {
+      return new Response("Method not allowed\n", { status: 405 });
+    }
     if (request.headers.get("origin") !== PAGES_ORIGIN) {
       return new Response("Forbidden\n", { status: 403 });
     }
