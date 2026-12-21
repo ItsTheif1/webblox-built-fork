@@ -63,6 +63,7 @@ function wispUrl() {
   }
   const stored = localStorage.getItem(WISP_KEY);
   if (stored && /^wss?:\/\//i.test(stored)) return stored;
+  if (location.hostname.endsWith(".github.io")) return null;
   return `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/wisp/`;
 }
 
@@ -71,9 +72,16 @@ const WISP = wispUrl();
 const REQUEST_TIMEOUT_MS = 30_000;
 
 const transport = (async () => {
+  if (!WISP) {
+    throw new Error("This GitHub Pages site has no Wisp relay configured. Set the repository Actions variable WISP_URL to your Wisp WebSocket URL (for example wss://your-host/wisp/), then rerun Deploy to GitHub Pages. GitHub Pages cannot host the relay itself.");
+  }
   const { default: EpoxyTransport } = await import(new URL("epoxy.mjs", ROOT).href);
   const epoxy = new EpoxyTransport({ wisp: WISP });
-  await epoxy.init();
+  try {
+    await epoxy.init();
+  } catch (error) {
+    throw new Error(`Could not connect to the Wisp relay ${WISP}: ${error?.message || error}. Check that it is online and accepts Wisp connections.`);
+  }
   return epoxy;
 })();
 
