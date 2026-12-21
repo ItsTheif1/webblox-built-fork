@@ -9,7 +9,9 @@ const CLOSE_NETWORK = 0x03;
 const CLOSE_INVALID = 0x41;
 const CLOSE_UNREACHABLE = 0x42;
 const CLOSE_TIMEOUT = 0x43;
+const CLOSE_REFUSED = 0x44;
 const CLOSE_BLOCKED = 0x48;
+const CLOSE_THROTTLED = 0x49;
 
 const HEADER_SIZE = 5;
 const INITIAL_CREDIT = 128;
@@ -53,6 +55,14 @@ async function asBytes(data) {
   if (ArrayBuffer.isView(data)) return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
   if (typeof data?.arrayBuffer === "function") return new Uint8Array(await data.arrayBuffer());
   return null;
+}
+
+function connectionCloseReason(error) {
+  const message = String(error?.message ?? error);
+  if (message === "connect timeout") return CLOSE_TIMEOUT;
+  if (/refused|econnrefused/i.test(message)) return CLOSE_REFUSED;
+  if (/prohibit|blocked|not allowed|cannot connect to the specified address/i.test(message)) return CLOSE_BLOCKED;
+  return CLOSE_UNREACHABLE;
 }
 
 export class WispSession {
@@ -124,7 +134,7 @@ export class WispSession {
       return;
     }
     if (this.streams.size >= MAX_STREAMS) {
-      this.sendClose(streamId, CLOSE_UNREACHABLE);
+      this.sendClose(streamId, CLOSE_THROTTLED);
       return;
     }
 
@@ -188,7 +198,7 @@ export class WispSession {
       void this.pumpToClient(stream);
     } catch (error) {
       if (!stream.closed) {
-        this.sendClose(stream.id, error?.message === "connect timeout" ? CLOSE_TIMEOUT : CLOSE_UNREACHABLE);
+        this.sendClose(stream.id, connectionCloseReason(error));
         this.closeStream(stream.id);
       }
       if (stream.socket) await stream.socket.close().catch(() => {});
