@@ -13,17 +13,28 @@ them straight from Roblox's CDN.
 ## GitHub Pages
 
 The repository includes a GitHub Actions workflow that downloads the engine,
-creates the static Pages build, and deploys it to `https://<user>.github.io/<repo>/blox/`.
+creates the static Pages build, and deploys it to `https://<user>.github.io/<repo>/`.
+The root page redirects to `/blox/`.
 
-1. In GitHub, open **Settings → Pages** and set **Source** to **GitHub Actions**.
-2. Open **Settings → Secrets and variables → Actions → Variables** and add `WISP_URL`
-   with the `wss://` URL of a Wisp relay that is allowed to reach Roblox on port 443.
-3. Push to `main` or run **Deploy to GitHub Pages** from the Actions tab.
+**Pages only hosts the static files; it cannot host the Wisp WebSocket relay.**
+The game will not connect until `WISP_URL` points to a running Wisp server. This
+repository currently has no `WISP_URL` Actions variable configured, so the page
+will show a setup message instead of trying an invalid WebSocket path.
 
-GitHub Pages cannot provide a Wisp WebSocket server. The static page uses the
-configured relay for Roblox traffic and also adds COOP/COEP headers through a
-service worker so the engine can use `SharedArrayBuffer`. Without `WISP_URL`,
-the page still builds but network connections may fail.
+1. Deploy this app's `server.ts` on a host that supports persistent WebSocket
+   connections. Install dependencies, run `bun run fetch:webblox`, set
+   `HOST=0.0.0.0`, and start with `bun start` (or its equivalent). Use HTTPS
+   and make sure the `/wisp/` WebSocket path is reachable publicly.
+2. In GitHub, open **Settings → Secrets and variables → Actions → Variables**
+   and add `WISP_URL` with the relay URL, e.g. `wss://your-host.example/wisp/`.
+   Use a Wisp-compatible relay, not an ordinary WebSocket echo server.
+3. In **Settings → Pages**, set **Source** to **GitHub Actions**, then rerun
+   **Deploy to GitHub Pages**. The build will embed the configured relay URL.
+
+The relay must allow Roblox domains on port 443. The bundled `server.ts`
+configures that allowlist. Do not expose an unrestricted proxy. The page also
+uses a service worker to add the cross-origin isolation headers needed for
+`SharedArrayBuffer`.
 
 ## Quick start
 
@@ -31,17 +42,16 @@ Needs [Bun](https://bun.sh) and Node 18+ (for the fetch script).
 
 ```sh
 bun install
-bun run fetch:webblox   # ~255 MB into vendor/webblox/engine/
+bun run fetch:webblox   # downloads the engine into vendor/webblox/engine/
 bun start               # http://127.0.0.1:8080/blox/
 ```
 
 `PORT` and `HOST` change where it listens. The page must be served over HTTPS
 (or from `localhost`) for service workers and `SharedArrayBuffer`.
 
-Open `/blox/` for a small launcher (search, or paste a game link), or go
-straight to a game with `/blox/?placeId=<id>` (`&gameInstanceId=<job id>` for
-one server of it). Joining needs a signed-in Roblox session; see
-[Signing in](#signing-in).
+Open `/blox/` for the launcher, or go straight to a game with
+`/blox/?placeId=<id>` (`&gameInstanceId=<job id>` for one server). Joining
+needs a signed-in Roblox session; see [Signing in](#signing-in).
 
 ## How it works
 
