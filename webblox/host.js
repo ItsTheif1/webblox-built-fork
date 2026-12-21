@@ -71,10 +71,7 @@ const WISP = wispUrl();
 // Epoxy waits forever on a Wisp server that never answers; give up instead.
 const REQUEST_TIMEOUT_MS = 30_000;
 
-const transport = (async () => {
-  if (!WISP) {
-    throw new Error("This GitHub Pages site has no Wisp relay configured. Set the repository Actions variable WISP_URL to your Wisp WebSocket URL (for example wss://your-host/wisp/), then rerun Deploy to GitHub Pages. GitHub Pages cannot host the relay itself.");
-  }
+const transport = WISP ? (async () => {
   const { default: EpoxyTransport } = await import(new URL("epoxy.mjs", ROOT).href);
   const epoxy = new EpoxyTransport({ wisp: WISP });
   try {
@@ -83,7 +80,7 @@ const transport = (async () => {
     throw new Error(`Could not connect to the Wisp relay ${WISP}: ${error?.message || error}. Check that it is online and accepts Wisp connections.`);
   }
   return epoxy;
-})();
+})() : null;
 
 // ---- Cookie jar ---------------------------------------------------------------
 // { name, value, domain, hostOnly, path, expires (ms, 0 = session) }
@@ -559,6 +556,9 @@ function loadScript(src) {
 }
 
 async function boot() {
+  if (!WISP) {
+    throw new Error("This GitHub Pages site has no Wisp relay configured. Set the repository Actions variable WISP_URL to your Wisp WebSocket URL (for example wss://your-host/wisp/), then rerun Deploy to GitHub Pages. GitHub Pages cannot host the relay itself.");
+  }
   if (!window.crossOriginIsolated) {
     throw new Error("This page is not cross-origin isolated, so the engine cannot use shared memory.");
   }
