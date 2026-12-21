@@ -3,8 +3,25 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="blox-wisp-url" content="__WISP_URL__">
   <title>Roblox</title>
   <link rel="stylesheet" href="host.css">
+  <script>
+    (() => {
+      const wisp = document.querySelector('meta[name="blox-wisp-url"]')?.content?.trim();
+      if (wisp && /^wss?:\/\//i.test(wisp)) localStorage.setItem("blox.wisp", wisp);
+
+      if (!window.crossOriginIsolated && "serviceWorker" in navigator) {
+        navigator.serviceWorker.register("sw.js", { scope: "./" }).then(async () => {
+          await navigator.serviceWorker.ready;
+          if (!navigator.serviceWorker.controller) {
+            navigator.serviceWorker.addEventListener("controllerchange", () => location.reload(), { once: true });
+            setTimeout(() => location.reload(), 3000);
+          }
+        });
+      }
+    })();
+  </script>
 </head>
 <body>
   <!-- Every id below is looked up by Roblox's WasmPlayer.js: the IME inputs, the
