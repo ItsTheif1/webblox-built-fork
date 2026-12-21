@@ -17,14 +17,26 @@ self.addEventListener("fetch", (event) => {
   if (!/^https?:/.test(request.url)) return;
   const url = new URL(request.url);
   if (url.origin === self.location.origin) {
-    event.respondWith(isolatedFetch(request));
+    event.respondWith(isolatedFetch(request, event.clientId));
   } else {
     event.respondWith(crossOrigin(request, event.clientId));
   }
 });
 
-async function isolatedFetch(request) {
-  const response = await fetch(request);
+async function isolatedFetch(request, clientId) {
+  let response = await fetch(request);
+  const url = new URL(request.url);
+  if (!response.ok && url.pathname.startsWith(`${SCOPE.pathname}engine/`)) {
+    const version = await fetch(new URL("engine/version.json", SCOPE).href, { cache: "no-cache" }).then(r => r.json()).catch(() => null);
+    if (version?.source) {
+      const relative = decodeURIComponent(url.pathname.slice(`${SCOPE.pathname}engine/`.length));
+      const cdnRequest = new Request(`${version.source}/${encodeURI(relative)}`, {
+        method: request.method,
+        headers: request.headers
+      });
+      return crossOrigin(cdnRequest, clientId);
+    }
+  }
   const headers = new Headers(response.headers);
   headers.set("cross-origin-opener-policy", "same-origin");
   headers.set("cross-origin-embedder-policy", "require-corp");
