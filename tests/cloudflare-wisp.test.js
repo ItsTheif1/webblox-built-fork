@@ -1,4 +1,5 @@
-import { describe, expect, test } from "bun:test";
+import assert from "node:assert/strict";
+import { describe, test } from "node:test";
 import { allowedTarget, packet, WispSession } from "../cloudflare/wisp-session.js";
 
 class FakeWebSocket extends EventTarget {
@@ -31,12 +32,12 @@ function connectFrame(streamId, hostname, port = 443) {
 
 describe("Cloudflare Wisp relay", () => {
   test("allows only Roblox domains on TCP port 443", () => {
-    expect(allowedTarget("www.roblox.com", 443)).toBe(true);
-    expect(allowedTarget("setup.rbxcdn.com", 443)).toBe(true);
-    expect(allowedTarget("robloxlabs.com", 443)).toBe(true);
-    expect(allowedTarget("roblox.com.attacker.test", 443)).toBe(false);
-    expect(allowedTarget("roblox.com", 80)).toBe(false);
-    expect(allowedTarget("bad..roblox.com", 443)).toBe(false);
+    assert.equal(allowedTarget("www.roblox.com", 443), true);
+    assert.equal(allowedTarget("setup.rbxcdn.com", 443), true);
+    assert.equal(allowedTarget("robloxlabs.com", 443), true);
+    assert.equal(allowedTarget("roblox.com.attacker.test", 443), false);
+    assert.equal(allowedTarget("roblox.com", 80), false);
+    assert.equal(allowedTarget("bad..roblox.com", 443), false);
   });
 
   test("announces Wisp v1 and refuses destinations outside the allowlist", async () => {
@@ -45,16 +46,16 @@ describe("Cloudflare Wisp relay", () => {
     const session = new WispSession(websocket, () => { connectCalls += 1; });
 
     const hello = websocket.sent[0];
-    expect(hello[0]).toBe(3);
-    expect(new DataView(hello.buffer).getUint32(5, true)).toBe(128);
+    assert.equal(hello[0], 3);
+    assert.equal(new DataView(hello.buffer).getUint32(5, true), 128);
 
     websocket.message(connectFrame(1, "example.com"));
     await session.incoming;
 
     const refusal = websocket.sent.at(-1);
-    expect(connectCalls).toBe(0);
-    expect(refusal[0]).toBe(4);
-    expect(refusal[5]).toBe(0x48);
+    assert.equal(connectCalls, 0);
+    assert.equal(refusal[0], 4);
+    assert.equal(refusal[5], 0x48);
     session.shutdown();
   });
 
@@ -76,7 +77,7 @@ describe("Cloudflare Wisp relay", () => {
     await session.incoming;
     await new Promise((resolve) => setTimeout(resolve, 0));
 
-    expect(args).toEqual([
+    assert.deepEqual(args, [
       { hostname: "www.roblox.com", port: 443 },
       { secureTransport: "off", allowHalfOpen: true },
     ]);
