@@ -3,12 +3,6 @@
 // FFlags. The engine is an Emscripten build: WasmPlayer.js boots WebClient.js +
 // WebClient.wasm and prefetches every file listed in WebClient.metadata.json
 // from the same base URL.
-//
-// Run: bun run fetch:webblox [version-xxxxxxxxxxxxxxxx]
-// Without an argument the current production version is resolved from
-// clientsettings.roblox.com. Files already on disk with the expected size are
-// skipped, so an interrupted run resumes. WebClient.wasm (about 100 MB) also
-// gets a gzip copy beside it, which the server sends to browsers that accept it.
 
 import { createReadStream, createWriteStream } from "node:fs";
 import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
@@ -25,15 +19,19 @@ const BINARY_TYPE = "WebClientApp";
 const CLIENT_VERSION_URL = `https://clientsettings.roblox.com/v2/client-version/${BINARY_TYPE}`;
 const FLAGS_URL = `https://clientsettingscdn.roblox.com/v2/settings/application/${BINARY_TYPE}`;
 const CDN = "https://setup.rbxcdn.com/webclient";
-// Loaded by WasmPlayer.js by name; everything else comes from the metadata list.
 const CORE = ["WasmPlayer.js", "WebClient.js", "WebClient.wasm", "WebClient.metadata.json", "audio-processor-fast.js"];
 const CONCURRENCY = 16;
 const RETRIES = 3;
 const VERSION_RE = /^version-[0-9a-f]{16}$/;
 const GZIP = ["WebClient.wasm"];
+const ROBLOX_HEADERS = {
+  "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+  "accept": "*/*",
+  "accept-language": "en-US,en;q=0.9",
+};
 
 async function getJson(url) {
-  const res = await fetch(url);
+  const res = await fetch(url, { headers: ROBLOX_HEADERS });
   if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
   return res.json();
 }
@@ -46,16 +44,13 @@ async function sizeOnDisk(path) {
   }
 }
 
-// Downloads url to path, writing through a .part file so a crash never leaves a
-// truncated file that a later run would mistake for complete. Anything already
-// on disk was therefore fully written for the version recorded in version.json.
 async function download(url, path, expectedSize) {
   const existing = await sizeOnDisk(path);
   if (existing >= 0 && (expectedSize === undefined || existing === expectedSize)) return false;
   let lastError;
   for (let attempt = 1; attempt <= RETRIES; attempt++) {
     try {
-      const res = await fetch(url);
+      const res = await fetch(url, { headers: ROBLOX_HEADERS });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const body = Buffer.from(await res.arrayBuffer());
       const declared = res.headers.get("content-encoding") ? NaN : Number(res.headers.get("content-length"));
@@ -67,6 +62,7 @@ async function download(url, path, expectedSize) {
       return true;
     } catch (err) {
       lastError = err;
+      if (attempt < RETRIES) await new Promise(resolve => setTimeout(resolve, attempt * 1000));
     }
   }
   throw new Error(`${url}: ${lastError.message}`);
@@ -74,7 +70,7 @@ async function download(url, path, expectedSize) {
 
 async function pool(items, worker) {
   let next = 0;
-  let done = 0;
+  const done = [];
   const failures = [];
   const run = async () => {
     while (next < items.length) {
@@ -84,7 +80,8 @@ async function pool(items, worker) {
       } catch (err) {
         failures.push(err.message);
       }
-      if (++done % 250 === 0 || done === items.length) console.log(`[webblox] ${done}/${items.length}`);
+      done.push(item);
+      if (done.length % 250 === 0 || done.length === items.length) console.log(`[webblox] ${done.length}/${items.length}`);
     }
   };
   await Promise.all(Array.from({ length: CONCURRENCY }, run));
@@ -104,9 +101,6 @@ async function main() {
   console.log(`[webblox] engine ${upload}${live ? ` (${live.version})` : " (pinned)"}`);
   console.log(`[webblox] from ${base}`);
 
-  // A different version shares almost nothing byte-for-byte; start clean rather
-  // than leave stale assets next to the new engine. The marker is written before
-  // any download so an interrupted run can only ever resume the same version.
   let previous = null;
   try {
     previous = JSON.parse(await readFile(VERSION_FILE, "utf8")).clientVersionUpload;
@@ -134,7 +128,6 @@ async function main() {
   const metadata = JSON.parse(await readFile(join(OUT, "WebClient.metadata.json"), "utf8"));
   if (!Array.isArray(metadata)) throw new Error("WebClient.metadata.json is not a file list");
   const files = metadata.filter(entry => {
-    // Paths are rooted at the engine base; refuse anything that would escape OUT.
     const ok = typeof entry?.path === "string" && entry.path.startsWith("/") && !entry.path.split("/").includes("..");
     if (!ok) console.warn(`[webblox] skipping bad metadata entry ${JSON.stringify(entry)}`);
     return ok;
@@ -148,8 +141,6 @@ async function main() {
     process.exit(1);
   }
 
-  // Same shape the player page reads: flags pinned to the engine they came from,
-  // so a later Roblox flag push cannot break this build.
   const flags = await getJson(FLAGS_URL);
   const pinnedAt = new Date().toISOString();
   await writeFile(join(OUT, "PinnedFlags.json"),
