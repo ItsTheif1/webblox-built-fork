@@ -4,6 +4,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      wisp_url:
+        description: Cloudflare Worker WebSocket URL (optional; overrides the WISP_URL Actions variable)
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -28,7 +33,7 @@ jobs:
           NODE_NO_WARNINGS: 1
       - run: bun run build:pages
         env:
-          WISP_URL: ${{ vars.WISP_URL }}
+          WISP_URL: ${{ github.event.inputs.wisp_url || vars.WISP_URL }}
       - uses: actions/configure-pages@v5
         with:
           enablement: true

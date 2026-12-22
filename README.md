@@ -17,14 +17,21 @@ The GitHub Actions workflow builds and deploys the static site to
 Pages hosts the static app; a Cloudflare Worker provides the Wisp WebSocket
 relay used for Roblox API and CDN traffic.
 
-1. From this repository's root, run `npx wrangler login` and then
-   `npx wrangler deploy`. This deploys the Worker configured in `wrangler.toml`.
-   Cloudflare will print a `workers.dev` URL after deployment.
-2. In GitHub, open **Settings → Secrets and variables → Actions → Variables**
-   and add `WISP_URL` with the Worker address in this form:
+### Deploy the Worker from Cloudflare's dashboard
+
+1. In Cloudflare, open **Workers & Pages → Create application → Workers →
+   Import a repository**. Connect GitHub and allow Cloudflare's Workers & Pages
+   app to access `ItsTheif1/webblox-built-fork`.
+2. Select the `main` branch. Keep the root directory `/`, leave the build
+   command blank, and use `npx wrangler deploy` as the deploy command. The
+   repository's `wrangler.toml` configures the entry point. Deploy the Worker.
+3. Copy the `workers.dev` URL Cloudflare shows for `webblox-wisp-relay`.
+   The relay URL to use is that hostname with `wss://` and `/wisp/`, for example
    `wss://webblox-wisp-relay.<your-account-subdomain>.workers.dev/wisp/`.
-3. Open **Actions → Deploy to GitHub Pages → Run workflow**. The build embeds
-   `WISP_URL` in the site.
+4. In GitHub, open **Actions → Deploy to GitHub Pages → Run workflow** and paste
+   the relay URL into the optional **Cloudflare Worker WebSocket URL** input.
+   The workflow embeds it in the Pages build. Alternatively, set the Actions
+   variable `WISP_URL` and leave the input blank.
 
 The Worker only accepts WebSocket requests from
 `https://itstheif1.github.io` and only opens TCP connections to Roblox domains
@@ -35,6 +42,9 @@ the runtime, while established sockets continue to run. Cloudflare account and
 Workers plan limits still apply. If you use a custom Pages domain, change
 `PAGES_ORIGIN` in `cloudflare/worker.js` to that exact origin, redeploy, and
 then rerun the Pages workflow.
+
+You can also deploy from a terminal in the repository with
+`npx wrangler login && npx wrangler deploy`.
 
 GitHub Pages also uses a service worker to add the cross-origin isolation
 headers required for `SharedArrayBuffer`. A truly standalone one-file HTML
